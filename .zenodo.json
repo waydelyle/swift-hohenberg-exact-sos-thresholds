@@ -1,0 +1,24 @@
+{
+  "title": "Exact-Rational Two-Sided Certified Subcritical Pattern-Onset and Global Stability Thresholds for 1D Swift-Hohenberg Equations (SH35 and SH23)",
+  "upload_type": "dataset",
+  "license": "MIT",
+  "creators": [
+    {
+      "name": "Lyle, Wayde",
+      "affiliation": "Independent (Isle of Man)"
+    }
+  ],
+  "description": "Exact-rational sum-of-squares (SOS) nonexistence certificates, weighted l^1 Newton-Kantorovich existence certificates, L^2 energy-method counterexample profiles, and zero-dependency Python standard-library verifiers enclosing the subcritical pattern-onset and global stability thresholds for the 1D cubic-quintic (SH35, b = 2, 3) and quadratic-cubic (SH23, nu = 1.6, 1.8, 2.0) Swift-Hohenberg equations to within 1e-7 to 1e-6, with a dispersive corollary ruling out solitary waves of the fifth-order Kawahara equation.",
+  "keywords": [
+    "Swift-Hohenberg equation",
+    "sum-of-squares optimization",
+    "computer-assisted proof",
+    "exact rational arithmetic",
+    "Newton-Kantorovich theorem",
+    "radii polynomial",
+    "global asymptotic stability",
+    "subcritical pattern formation",
+    "Kawahara equation",
+    "solitary waves"
+  ]
+}
