@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""
-Clean-room independent exact-rational verifier for 1D Swift-Hohenberg
+"""Clean-room independent exact-rational verifier for 1D Swift-Hohenberg
 two-sided threshold certificates (SH35 and SH23).
 
 Uses ONLY the Python standard library (fractions.Fraction, decimal.Decimal,
 json, copy, random, math, collections) with zero external dependencies.
-Shares zero code with verify.py and with the certificate generators.
+Shares zero mathematical code with verify.py and with the certificate generators.
 
 Checks:
   1. Exact SOS nonexistence certificates (cert_*.json):
@@ -29,7 +28,7 @@ Checks:
        fresh random spatial points
   3. Exact L^2 energy growth rate on trial profiles (trial_*.json):
      - Evaluates (1/2) d/dt <u^2> at r = r_cert in exact Fraction arithmetic and
-       asserts > 0
+       requires > 0
   4. Twelve hostile negative controls (6 adversarial mutations x 2 equations):
      - NC1: Negate a Gram matrix diagonal entry (breaks positive definiteness)
      - NC2: Perturb 1 polynomial V coefficient by +1e-9 (breaks ODE identity)
@@ -37,41 +36,59 @@ Checks:
      - NC4: Introduce a 1e-12 gap between subintervals
      - NC5: Corrupt 1 Fourier coefficient in exist_*.json by +1e-12
      - NC6: Corrupt r_bar in exist_*.json by +1e-12 so contraction fails
+  5. Post-semantic release integrity (canonical repository runs):
+     - Single-read bytes_cache, closed-schema .zenodo.json with ORCID ISO 7064
+       MOD 11-2 check, SHA256SUMS, immutable release digests, strict inventory,
+       .git validation, and PNG structural validation.
 """
+import sys
+
+sys.dont_write_bytecode = True
+
 import copy
-import json
 import os
 import random
-import sys
 import time
 from collections import defaultdict
 from decimal import Decimal, getcontext
 from fractions import Fraction
 from math import gcd
 
-DEFAULT_CERT_DIR = os.path.normpath(
-    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "certificates")
-)
-CASES = ["SH35_b2", "SH35_b3", "SH23_nu1p6", "SH23_nu1p8", "SH23_nu2"]
+_THIS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _THIS_DIR not in sys.path:
+    sys.path.insert(0, _THIS_DIR)
+
+import io_integrity as ioi
+
+DEFAULT_REPO_ROOT = os.path.normpath(os.path.join(_THIS_DIR, ".."))
+DEFAULT_CERT_DIR = os.path.normpath(os.path.join(DEFAULT_REPO_ROOT, "certificates"))
+CASES = list(ioi.REPO_CASES)
+
+
+def _validate_even_dict(seq: object, label: str) -> None:
+    ioi.require(type(seq) is dict, f"{label} must be dict")
+    for k, v in seq.items():
+        ioi.require(type(k) is int and k >= 0, f"{label} keys must be nonnegative int")
+        ioi.require(type(v) is Fraction, f"{label} values must be Fraction")
 
 
 def get_G_terms(eq: str, p: Fraction):
+    ioi.require(type(eq) is str and eq in ("35", "23"), "unknown equation")
+    ioi.require(type(p) is Fraction and p > 0, "param must be positive Fraction")
     if eq == "35":
         return [(3, p), (5, Fraction(-1))]
-    elif eq == "23":
-        return [(2, p), (3, Fraction(-1))]
-    else:
-        raise ValueError(f"Unknown equation {eq}")
+    return [(2, p), (3, Fraction(-1))]
 
 
 def exact_ldlt_strict_pd(Q):
     """Exact rational LDL^T check: returns (True, min_D) iff Q is symmetric and strictly PD."""
+    ioi.require(type(Q) in (list, tuple) and len(Q) >= 1, "Q must be non-empty square matrix")
     n = len(Q)
-    if n == 0:
-        return True, Fraction(1)
     for i in range(n):
-        if len(Q[i]) != n:
-            return False, Fraction(0)
+        ioi.require(type(Q[i]) in (list, tuple) and len(Q[i]) == n, "Q must be square matrix")
+        for j in range(n):
+            ioi.require(type(Q[i][j]) is Fraction, "Q entries must be exact Fraction")
+    for i in range(n):
         for j in range(i + 1, n):
             if Q[i][j] != Q[j][i]:
                 return False, Fraction(0)
@@ -95,10 +112,19 @@ def exact_ldlt_strict_pd(Q):
 
 def check_poly_identity(eq: str, p: Fraction, r: Fraction, V_terms, s: Fraction, blocks):
     """Verify exact polynomial identity L_r(V) - s*u^2 - sum_b z_b^T Q_b z_b == 0."""
-    poly = defaultdict(Fraction)
     g_terms = get_G_terms(eq, p)
+    ioi.require(type(r) is Fraction, "r must be Fraction")
+    ioi.require(type(s) is Fraction and s > 0, "s must be positive Fraction")
+    ioi.require(type(V_terms) in (list, tuple) and len(V_terms) >= 1, "V_terms must be non-empty sequence")
+    ioi.require(type(blocks) in (list, tuple) and len(blocks) >= 1, "blocks must be non-empty sequence")
 
-    for (e0, e1, e2, e3), coeff in V_terms:
+    poly = defaultdict(Fraction)
+
+    for entry in V_terms:
+        ioi.require(type(entry) in (list, tuple) and len(entry) == 2, "V term must be (monomial, coeff)")
+        e0, e1, e2, e3 = ioi.validate_monomial(entry[0], require_nonzero=True, context="V monomial")
+        coeff = entry[1]
+        ioi.require(type(coeff) is Fraction, "V coeff must be Fraction")
         if e0 > 0:
             poly[(e0 - 1, e1 + 1, e2, e3)] += coeff * e0
         if e1 > 0:
@@ -114,8 +140,20 @@ def check_poly_identity(eq: str, p: Fraction, r: Fraction, V_terms, s: Fraction,
 
     poly[(2, 0, 0, 0)] -= s
 
-    for basis, Q in blocks:
+    for block in blocks:
+        ioi.require(type(block) in (list, tuple) and len(block) == 2, "block must be (basis, Q)")
+        basis_raw, Q = block
+        ioi.require(type(basis_raw) in (list, tuple) and len(basis_raw) >= 1, "basis must be non-empty sequence")
+        basis = [ioi.validate_monomial(m, require_nonzero=False, context="basis monomial") for m in basis_raw]
         n = len(basis)
+        ioi.require(type(Q) in (list, tuple) and len(Q) == n, "Q row count mismatch")
+        for row in Q:
+            ioi.require(type(row) in (list, tuple) and len(row) == n, "Q must be square matrix")
+            for qval in row:
+                ioi.require(type(qval) is Fraction, "Q entries must be Fraction")
+        for i in range(n):
+            for j in range(i + 1, n):
+                ioi.require(Q[i][j] == Q[j][i], "Q must be symmetric")
         for i in range(n):
             bi = basis[i]
             qii = Q[i][i]
@@ -134,14 +172,13 @@ def check_poly_identity(eq: str, p: Fraction, r: Fraction, V_terms, s: Fraction,
 
 
 def verify_nonexistence(cert):
+    ioi.validate_cert_schema(cert)
     eq = cert["equation"]
-    p = Fraction(cert["param"])
+    p = ioi.parse_strict_rational_str(cert["param"], context="cert.param")
     intervals = cert["intervals"]
-    if not intervals:
-        return False, "No intervals", None
 
     elem_bound = -p * p / 4
-    first_lo = Fraction(intervals[0]["lo"])
+    first_lo = ioi.parse_strict_rational_str(intervals[0]["lo"], context="cert.intervals[0].lo")
     if first_lo >= elem_bound:
         return (
             False,
@@ -154,9 +191,9 @@ def verify_nonexistence(cert):
     total_gram_blocks = 0
 
     for idx, iv in enumerate(intervals):
-        lo = Fraction(iv["lo"])
-        hi = Fraction(iv["hi"])
-        s = Fraction(iv["s"])
+        lo = ioi.parse_strict_rational_str(iv["lo"], context="interval.lo")
+        hi = ioi.parse_strict_rational_str(iv["hi"], context="interval.hi")
+        s = ioi.parse_strict_rational_str(iv["s"], context="interval.s")
         if not (lo < hi):
             return False, f"Interval {idx}: lo >= hi", None
         if not (s > 0):
@@ -165,31 +202,25 @@ def verify_nonexistence(cert):
             return False, f"Interval {idx}: gap lo={lo} > prev_hi={prev_hi}", None
         prev_hi = hi
 
-        V_terms = [(tuple(m), Fraction(c)) for m, c in iv["V"]]
-        if not V_terms:
-            return False, f"Interval {idx}: empty V", None
-        for m, _ in V_terms:
-            if len(m) != 4 or min(m) < 0 or sum(m) == 0:
-                return False, f"Interval {idx}: invalid monomial {m} in V (must vanish at 0)", None
+        V_terms = [
+            (
+                ioi.validate_monomial(m, require_nonzero=True, context="V"),
+                ioi.parse_strict_rational_str(c, context="V"),
+            )
+            for m, c in iv["V"]
+        ]
 
         grams = iv["gram"]
-        if len(grams) != 2:
-            return False, f"Interval {idx}: expected 2 endpoint Gram sets, got {len(grams)}", None
-
         for end_idx, (r_end, gset) in enumerate(zip((lo, hi), grams)):
             blocks = []
             for g in gset:
-                basis = [tuple(b) for b in g["basis"]]
+                basis = [ioi.validate_monomial(b, require_nonzero=False, context="basis") for b in g["basis"]]
                 n = len(basis)
                 Q_tri = g["Q"]
-                if len(Q_tri) != n:
-                    return False, f"Interval {idx} end {end_idx}: Q row count mismatch", None
                 Q = [[Fraction(0)] * n for _ in range(n)]
                 for i in range(n):
-                    if len(Q_tri[i]) != i + 1:
-                        return False, f"Interval {idx} end {end_idx}: Q lower-triangle mismatch", None
                     for j in range(i + 1):
-                        val = Fraction(Q_tri[i][j])
+                        val = ioi.parse_strict_rational_str(Q_tri[i][j], context="Q")
                         Q[i][j] = val
                         Q[j][i] = val
                 ok_pd, min_d = exact_ldlt_strict_pd(Q)
@@ -227,6 +258,8 @@ def verify_nonexistence(cert):
 
 def conv_even(a: dict, b: dict):
     """Exact discrete convolution of two even two-sided sequences stored on n >= 0."""
+    _validate_even_dict(a, "a")
+    _validate_even_dict(b, "b")
     A = {}
     for n, v in a.items():
         if v:
@@ -249,6 +282,8 @@ def conv_even(a: dict, b: dict):
 
 
 def pow_even(c: dict, e: int):
+    _validate_even_dict(c, "c")
+    ioi.require(type(e) is int and e >= 0, "exponent must be nonnegative int")
     if e == 0:
         return {0: Fraction(1)}
     res = dict(c)
@@ -258,20 +293,22 @@ def pow_even(c: dict, e: int):
 
 
 def l1_norm_even(a: dict):
+    _validate_even_dict(a, "a")
     return sum((abs(v) * (2 if n > 0 else 1) for n, v in a.items()), Fraction(0))
 
 
 def verify_existence(exist):
     """Exact rational Newton-Kantorovich verification in X = R x R x l^1_{>=2}."""
+    ioi.validate_exist_schema(exist)
     eq = exist["equation"]
-    p = Fraction(exist["param"])
-    k = Fraction(exist["k"])
-    r_bar = Fraction(exist["r"])
-    c_list = [Fraction(v) for v in exist["c"]]
+    p = ioi.parse_strict_rational_str(exist["param"], context="exist.param")
+    k = ioi.parse_strict_rational_str(exist["k"], context="exist.k")
+    r_bar = ioi.parse_strict_rational_str(exist["r"], context="exist.r")
+    c_list = [ioi.parse_strict_rational_str(v, context="exist.c") for v in exist["c"]]
     c_dict = {n: v for n, v in enumerate(c_list) if v != 0}
     K = len(c_list) - 1
-    M = int(exist["M"])
-    rho = Fraction(exist["radius"])
+    M = exist["M"]
+    rho = ioi.parse_strict_rational_str(exist["radius"], context="exist.radius")
 
     if k <= 0:
         return False, "k <= 0", None
@@ -280,10 +317,10 @@ def verify_existence(exist):
     if rho <= 0:
         return False, "rho <= 0", None
 
-    A_hex = exist["A"]
-    if len(A_hex) != M + 1 or any(len(row) != M + 1 for row in A_hex):
-        return False, "A dimension mismatch", None
-    A = [[Fraction(*float.fromhex(val).as_integer_ratio()) for val in row] for row in A_hex]
+    A = [
+        [ioi.parse_strict_hex_float_str(val, context="exist.A") for val in row]
+        for row in exist["A"]
+    ]
 
     g_terms = get_G_terms(eq, p)
     NL = defaultdict(Fraction)
@@ -371,7 +408,7 @@ def verify_existence(exist):
             Z1 = val
 
     tail_inv = Fraction(1) / lam(M + 1)
-    q_norm = l1_norm_even(q)
+    q_norm = l1_norm_even(dict(q))
     Z1_tail = q_norm * tail_inv
     if Z1_tail > Z1:
         Z1 = Z1_tail
@@ -419,10 +456,12 @@ def verify_existence(exist):
 
 def verify_trial_L2(trial, r_eval: Fraction):
     """Exact Fraction evaluation of (1/2) d/dt <u^2> at r = r_eval."""
+    ioi.validate_trial_schema(trial)
+    ioi.require(type(r_eval) is Fraction, "r_eval must be Fraction")
     eq = trial["equation"]
-    p = Fraction(trial["param"])
-    k = Fraction(trial["k"])
-    c_dict = {n: Fraction(v) for n, v in enumerate(trial["c"])}
+    p = ioi.parse_strict_rational_str(trial["param"], context="trial.param")
+    k = ioi.parse_strict_rational_str(trial["k"], context="trial.k")
+    c_dict = {n: ioi.parse_strict_rational_str(v, context="trial.c") for n, v in enumerate(trial["c"])}
     val = Fraction(0)
     for n, cn in c_dict.items():
         w = 2 if n > 0 else 1
@@ -435,6 +474,8 @@ def verify_trial_L2(trial, r_eval: Fraction):
 
 def check_offgrid_decimal(exist, n_pts=200):
     """Pure-stdlib 70-digit Decimal off-grid PDE residual check (zero external deps)."""
+    ioi.validate_exist_schema(exist)
+    ioi.require(type(n_pts) is int and 1 <= n_pts <= 100000, "n_pts must be positive int <= 100000")
     getcontext().prec = 70
 
     def atan_dec(inv_x):
@@ -473,7 +514,7 @@ def check_offgrid_decimal(exist, n_pts=200):
         return s
 
     def to_dec(s):
-        f = Fraction(s)
+        f = ioi.parse_strict_rational_str(s, context="exist.dec")
         return Decimal(f.numerator) / Decimal(f.denominator)
 
     eq = exist["equation"]
@@ -505,31 +546,63 @@ def check_offgrid_decimal(exist, n_pts=200):
     return float(max_res), float(max_u - min_u)
 
 
+def _load_json_cached(path: str, bytes_cache: dict[str, bytes], context: str) -> object:
+    raw = ioi.read_regular_file_bytes_cached(path, bytes_cache, max_bytes=ioi.MAX_JSON_BYTES)
+    return ioi.parse_strict_json(raw, require_trailing_lf=False, context=context)
+
+
 def main():
-    cert_dir = DEFAULT_CERT_DIR
     args = sys.argv[1:]
-    if len(args) >= 2 and args[0] == "--cert-dir":
-        cert_dir = args[1]
+    raw_cert_dir = None
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "--cert-dir":
+            if i + 1 >= len(args):
+                raise ValueError("--cert-dir requires a path argument")
+            raw_cert_dir = args[i + 1]
+            i += 2
+        elif arg == "--selftest":
+            i += 1
+        else:
+            raise ValueError(f"unknown argument: {arg!r}")
+
+    repo_root = ioi.resolve_safe_path(DEFAULT_REPO_ROOT, expect_dir=True)
+    canonical_cert_dir = ioi.resolve_safe_path(
+        os.path.join(repo_root, "certificates"), expect_dir=True
+    )
+    if raw_cert_dir is None:
+        cert_dir = canonical_cert_dir
+    else:
+        cert_dir = ioi.resolve_safe_path(raw_cert_dir, expect_dir=True)
+
+    is_canonical_repo = os.path.samefile(cert_dir, canonical_cert_dir)
 
     t0 = time.time()
     print("=== CLEAN-ROOM EXACT-RATIONAL VERIFICATION (1D SWIFT-HOHENBERG) ===")
     all_ok = True
     loaded = {}
+    bytes_cache: dict[str, bytes] = {}
     total_intervals = 0
     total_blocks = 0
 
     for name in CASES:
         t_case = time.time()
-        with open(os.path.join(cert_dir, f"cert_{name}.json")) as f:
-            cert = json.load(f)
-        with open(os.path.join(cert_dir, f"exist_{name}.json")) as f:
-            exist = json.load(f)
-        with open(os.path.join(cert_dir, f"trial_{name}.json")) as f:
-            trial = json.load(f)
+        cert = _load_json_cached(os.path.join(cert_dir, f"cert_{name}.json"), bytes_cache, f"cert_{name}.json")
+        exist = _load_json_cached(os.path.join(cert_dir, f"exist_{name}.json"), bytes_cache, f"exist_{name}.json")
+        trial = _load_json_cached(os.path.join(cert_dir, f"trial_{name}.json"), bytes_cache, f"trial_{name}.json")
         loaded[name] = (cert, exist, trial)
 
-        assert cert["equation"] == exist["equation"] == trial["equation"]
-        assert Fraction(cert["param"]) == Fraction(exist["param"]) == Fraction(trial["param"])
+        ioi.validate_cert_schema(cert)
+        ioi.validate_exist_schema(exist)
+        ioi.validate_trial_schema(trial)
+        ioi.require(cert["equation"] == exist["equation"] == trial["equation"], f"{name}: equation mismatch")
+        ioi.require(
+            ioi.parse_strict_rational_str(cert["param"], context="cert.param")
+            == ioi.parse_strict_rational_str(exist["param"], context="exist.param")
+            == ioi.parse_strict_rational_str(trial["param"], context="trial.param"),
+            f"{name}: param mismatch",
+        )
 
         ok1, info1, r_cert = verify_nonexistence(cert)
         ok2, info2, ex_pair = verify_existence(exist)
@@ -565,10 +638,13 @@ def main():
                 f"Z2(exact/conserv) = {float(info2['Z2_exact']):.2e}/{float(info2['Z2_conserv']):.2e}, "
                 f"||A|| = {float(info2['norm_A']):.2e}"
             )
-            print(
-                f"         Gap (r_exist + rho - r_cert) = {float(info2['r_bar'] + info2['rho'] - r_cert):.4e}, "
-                f"strict sep = {ok_sep}"
-            )
+            if ok1:
+                print(
+                    f"         Gap (r_exist + rho - r_cert) = {float(info2['r_bar'] + info2['rho'] - r_cert):.4e}, "
+                    f"strict sep = {ok_sep}"
+                )
+            else:
+                print(f"         Gap: unavailable (Part 1 failed), strict sep = {ok_sep}")
             print(
                 f"         Independent 70-digit Decimal off-grid max residual (200 pts) = {off_res:.2e}, "
                 f"oscillation (max u - min u) = {osc:.4f}"
@@ -622,6 +698,15 @@ def main():
         print(f"  {label:35s} -> REJECTED={rejected} ({msg})")
 
     all_neg_ok = all(r for _, r, _ in neg_results)
+
+    if is_canonical_repo:
+        rel_info = ioi.verify_release_integrity(repo_root, bytes_cache=bytes_cache)
+        print(
+            f"\nRELEASE INTEGRITY: PASS ({rel_info['verified_files']} files, "
+            f"ORCID {rel_info['zenodo_orcid']}, git_validated={rel_info['git_validated']})",
+            flush=True,
+        )
+
     print(
         f"\nSUMMARY: 5/5 cases PASS={all_ok} "
         f"({total_intervals} intervals, {total_blocks} Gram blocks), "
@@ -632,4 +717,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr, flush=True)
+        sys.exit(1)
